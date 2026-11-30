@@ -1,0 +1,38 @@
+{
+  "width": 384,
+  "height": 256,
+  "columns": 5,
+  "fps": 8,
+  "scenes": [
+    {
+      "file": "scene-1.avif",
+      "first": 0,
+      "count": 24
+    },
+    {
+      "file": "scene-2.avif",
+      "first": 24,
+      "count": 27
+    },
+    {
+      "file": "scene-3.avif",
+      "first": 51,
+      "count": 22
+    },
+    {
+      "file": "scene-4.avif",
+      "first": 73,
+      "count": 31
+    },
+    {
+      "file": "scene-5.avif",
+      "first": 104,
+      "count": 19
+    },
+    {
+      "file": "scene-6.avif",
+      "first": 123,
+      "count": 17
+    }
+  ]
+}
