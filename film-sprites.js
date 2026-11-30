@@ -1,7 +1,9 @@
-// Shared by the isolated test page and the mobile home page.
+// Scrub frames for mobile and for the hosted desktop film.
 (() => {
-  if (window.roofFilmSprites) return;
-  const base = '/roof-film/sprites/';
+  const desktop = document.currentScript?.dataset.sprites === 'desktop';
+  const slot = desktop ? 'roofFilmDesktopSprites' : 'roofFilmSprites';
+  if (window[slot]) return;
+  const base = desktop ? '/roof-film/desktop-sprites/' : '/roof-film/sprites/';
   const sheets = [];
   let manifest;
   function image(file) {
@@ -15,11 +17,13 @@
     // Start scene one without a second network round trip for its filename.
     const first = image('scene-1.avif').catch(() => null);
     manifest = await (await fetch(base + 'manifest.json')).json();
-    for (const [i, scene] of manifest.scenes.entries()) {
-      sheets[i] = i === 0 ? await first : await image(scene.file).catch(() => null);
-      if (i === 0) finishFirstScene();
+    async function loadSheet(scene, index) {
+      sheets[index] = index === 0 ? await first : await image(scene.file).catch(() => null);
+      if (index === 0) finishFirstScene();
       dispatchEvent(new Event('roof-film-sheet'));
     }
+    if (desktop) await Promise.all(manifest.scenes.map(loadSheet));
+    else for (const [index, scene] of manifest.scenes.entries()) await loadSheet(scene, index);
   }
   function draw(canvas, time) {
     if (!manifest || !canvas) return false;
@@ -45,5 +49,5 @@
   }
   const loaded = load();
   loaded.catch(finishFirstScene);
-  window.roofFilmSprites = {draw, firstReady, loaded};
+  window[slot] = {draw, firstReady, loaded};
 })();
