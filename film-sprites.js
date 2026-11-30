@@ -1,9 +1,7 @@
-// Scrub frames for mobile and for the hosted desktop film.
+// Shared by the isolated test page and the mobile home page.
 (() => {
-  const desktop = document.currentScript?.dataset.sprites === 'desktop';
-  const slot = desktop ? 'roofFilmDesktopSprites' : 'roofFilmSprites';
-  if (window[slot]) return;
-  const base = desktop ? '/roof-film/desktop-sprites/' : '/roof-film/sprites/';
+  if (window.roofFilmSprites) return;
+  const base = '/roof-film/sprites/';
   const sheets = [];
   let manifest;
   function image(file) {
@@ -22,8 +20,7 @@
       if (index === 0) finishFirstScene();
       dispatchEvent(new Event('roof-film-sheet'));
     }
-    if (desktop) await Promise.all(manifest.scenes.map(loadSheet));
-    else for (const [index, scene] of manifest.scenes.entries()) await loadSheet(scene, index);
+    for (const [index, scene] of manifest.scenes.entries()) await loadSheet(scene, index);
   }
   function draw(canvas, time) {
     if (!manifest || !canvas) return false;
@@ -49,5 +46,5 @@
   }
   const loaded = load();
   loaded.catch(finishFirstScene);
-  window[slot] = {draw, firstReady, loaded};
+  window.roofFilmSprites = {draw, firstReady, loaded};
 })();
