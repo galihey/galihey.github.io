@@ -9,6 +9,26 @@
     img.src = base + file;
     return img.decode().then(() => img);
   }
+  // На главной сцены 3–6 делят канал с MP4, только когда человек начал листать.
+  const laterScenes = (() => {
+    if (location.pathname !== '/' || !document.documentElement.hasAttribute('data-film-busy') || location.hash) {
+      return Promise.resolve();
+    }
+    const events = new AbortController();
+    const options = { signal: events.signal, capture: true, passive: true };
+    return new Promise(resolve => {
+      function resume() {
+        events.abort();
+        resolve();
+      }
+      for (const type of ['touchstart', 'pointerdown', 'keydown', 'wheel', 'scroll']) {
+        addEventListener(type, resume, options);
+      }
+      addEventListener('karat-film', () => {
+        if (window.__karatFilm?.full || window.__karatFilm?.failed) resume();
+      }, options);
+    });
+  })();
   let finishFirstScene;
   const firstReady = new Promise(resolve => { finishFirstScene = resolve; });
   async function load() {
@@ -20,7 +40,10 @@
       if (index === 0) finishFirstScene();
       dispatchEvent(new Event('roof-film-sheet'));
     }
-    for (const [index, scene] of manifest.scenes.entries()) await loadSheet(scene, index);
+    for (const [index, scene] of manifest.scenes.entries()) {
+      if (index === 2) await laterScenes;
+      await loadSheet(scene, index);
+    }
   }
   function draw(canvas, time) {
     if (!manifest || !canvas) return false;
