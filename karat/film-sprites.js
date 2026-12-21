@@ -1,7 +1,8 @@
 // Shared by the isolated test page and the mobile home page.
 (() => {
+  const siteRoot = new URL('.', document.currentScript.src).pathname;
   if (window.roofFilmSprites) return;
-  const base = '/karat/roof-film/sprites/';
+  const base = siteRoot + 'roof-film/sprites/';
   const sheets = [];
   let manifest;
   function image(file) {
@@ -11,7 +12,7 @@
   }
   // На главной сцены 3–6 делят канал с MP4, только когда человек начал листать.
   const laterScenes = (() => {
-    if (location.pathname !== '/karat/' || !document.documentElement.hasAttribute('data-film-busy') || location.hash) {
+    if (location.pathname !== siteRoot || !document.documentElement.hasAttribute('data-film-busy') || location.hash) {
       return Promise.resolve();
     }
     const events = new AbortController();

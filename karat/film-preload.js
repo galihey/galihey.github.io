@@ -1,5 +1,6 @@
 (function () {
-  if (window.__karatFilm || location.pathname !== '/karat/' || !window.matchMedia || !matchMedia('(max-width: 767px)').matches) return;
+  const siteRoot = new URL('.', document.currentScript.src).pathname;
+  if (window.__karatFilm || location.pathname !== siteRoot || !window.matchMedia || !matchMedia('(max-width: 767px)').matches) return;
   var film = { progress: 0 };
   window.__karatFilm = film;
   // Пока ролик грузится, картинки скрытых слоёв колоды ждут (film-loader.css), чтобы не делить с ним канал.
@@ -31,14 +32,14 @@
   }
   const ready = window.roofFilmSprites?.firstReady ?? new Promise(resolve => {
     const script = document.createElement('script');
-    script.src = '/karat/film-sprites.js';
+    script.src = siteRoot + 'film-sprites.js';
     script.onload = () => resolve(window.roofFilmSprites?.firstReady);
     script.onerror = resolve;
     document.head.append(script);
   });
   // Тот же ролик 720p в HEVC занимает меньше места. H.264 — запасной вариант.
   var hevc = document.createElement('video').canPlayType('video/mp4; codecs="hvc1.1.6.L93.90"') === 'probably';
-  ready.catch(() => {}).then(() => load(hevc ? '/karat/roof-film/mobile-scrub-hevc.mp4' : '/karat/roof-film/mobile-scrub.mp4', share => {
+  ready.catch(() => {}).then(() => load(hevc ? siteRoot + 'roof-film/mobile-scrub-hevc.mp4' : siteRoot + 'roof-film/mobile-scrub.mp4', share => {
     film.progress = share;
     emit();
   })).then(url => {
