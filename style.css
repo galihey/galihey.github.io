@@ -315,7 +315,7 @@ h2.assembling {
 .about-grid { align-items: start; grid-template-columns: 2fr 3fr; }
 .featured-case { grid-template-columns: 1.4fr 1fr; align-items: center; }
 .cases-grid { margin-block: 5vw; }
-#trading { margin-bottom: 5vw; }
+#resume, #trading { margin-bottom: 5vw; }
 .case-media { display: block; aspect-ratio: 20/13; overflow: hidden; background: var(--color-paper-2); }
 .case-media :is(img, video) { width: 100%; height: 100%; object-fit: cover; }
 .case-card .case-copy { padding-top: 24px; }
@@ -446,7 +446,17 @@ h2.assembling {
   touch-action: pan-y pinch-zoom;
   user-select: none;
 }
-.orbit-track, .orbit-center { position: absolute; left: 50%; top: 52%; }
+.hero-pin:has(.orbit:not([inert])) .hero-heading { pointer-events: none; }
+.orbit-band, .orbit-track, .orbit-center { position: absolute; left: 50%; top: 52%; }
+.orbit-band {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.orbit-band ellipse { fill: none; stroke: transparent; stroke-width: 52px; pointer-events: stroke; }
+.orbit-band, .orbit-band ellipse, .orbit-shot { touch-action: pinch-zoom; }
 .orbit-track { width: 0; height: 0; }
 .orbit-shot {
   will-change: transform;
@@ -498,10 +508,10 @@ h2.assembling {
   }
 }
 @media (max-width: 44rem), (max-height: 520px) {
-  .orbit-center, .orbit-track { top: 48%; }
+  .orbit-band, .orbit-center, .orbit-track { top: 48%; }
 }
 @media (max-height: 520px) {
-  .orbit-center, .orbit-track { top: 51%; }
+  .orbit-band, .orbit-center, .orbit-track { top: 51%; }
   .orbit-title { font-size: 6svh; }
 }
 .photon-field { position: fixed; inset: 0; z-index: var(--z-dropdown); pointer-events: none; }

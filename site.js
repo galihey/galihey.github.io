@@ -193,7 +193,7 @@
     for (const video of previews) {
       const animate = visible.has(video) && !document.hidden && !reduceMotion;
       if (video.error) {
-        if (video.closest('#trading')) continue; // Статичное превью со ссылкой на график.
+        if (video.closest('#trading, #resume')) continue; // Остаётся статичный постер.
         // Некоторые серверы превью отдают только изображения.
         const fallback = video.nextElementSibling || new Image();
         const src = animate ? video.poster.replace('.webp', '-motion.webp') : video.poster;
@@ -269,6 +269,7 @@
     ['videobot', 'Video bot', 'Видеобот', 'orbit-1'],
     ['trading', 'TradingView', null, 'orbit-2'],
     ['vpn', 'VPN', null, 'orbit-3'],
+    ['resume', 'Interactive web résumé', 'Интерактивное веб-резюме', 'resume'],
   ].map(([id, en, ru, first, second = first]) => ({
     id, en, ru: ru || en, covers: [first, second],
   }));
@@ -300,10 +301,11 @@
       'M-34-46L47 0-34 46Z',
       'M-53 34L-19-3 2 12 49-36',
       'M0-48L42-32Q42 22 0 48Q-42 22-42-32Z',
+      'M-32-45H12L32-25V45H-32ZM12-45V-25H32',
     ][active];
     const dialog = cases[active].id === 'assistant';
-    const twist = [0, 0, 2, 3.6, 1, 0, 0][active];
-    const rise = [1, 0, 0, 0, 0, 1.65, 0][active];
+    const twist = [0, 0, 2, 3.6, 1, 0, 0, .8][active];
+    const rise = [1, 0, 0, 0, 0, 1.65, 0, .6][active];
     for (let i = -12; i <= 12; i++) {
       const path = document.createElementNS(svg.namespaceURI, 'path');
       path.setAttribute('d', outline);
@@ -367,6 +369,9 @@
   let frame = 0;
   let lastTime = 0;
   let ringVisible = false;
+  const band = orbit.querySelector('.orbit-band ellipse');
+  const coastDuration = 1000;
+  let coast = null;
   let drag = null;
   let suppressClick = false;
 
@@ -389,7 +394,7 @@
     });
   }
   populatePicker();
-  indexButton.addEventListener('click', () => picker.showModal());
+  indexButton.addEventListener('click', () => { cancelSpin(); picker.showModal(); });
   picker.addEventListener('click', event => {
     const link = event.target.closest('a');
     if (link && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
@@ -469,10 +474,13 @@
     const h = orbit.clientHeight;
     radiusX = Math.min(w * (compact.matches ? .387 : .365), h * .69);
     radiusY = Math.min(h * .305, radiusX * .67);
+    band.setAttribute('rx', radiusX);
+    band.setAttribute('ry', radiusY);
+    cancelSpin();
     window.hero3D?.setOrbit(2 * radiusX / w, 2 * radiusY / h, 1 - 2 * track.offsetTop / h);
     const width = Math.min(w * (compact.matches ? .171 : .092), h * .16);
     track.style.setProperty('--shot-width', width + 'px');
-    const count = cases.length * (compact.matches ? 9 : 18);
+    const count = cases.length * (compact.matches ? 8 : 16);
     if (shots.length !== count) {
       selected = null;
       step = tau / count;
@@ -512,6 +520,7 @@
   }
 
   function scheduleOrbit() {
+    if (!ringVisible || orbit.inert || document.hidden || preview.open || picker.open) cancelSpin();
     if (frame || !ringVisible || document.hidden || orbit.hidden || (!reduceMotion && progress <= .35)) return;
     frame = requestAnimationFrame(drawOrbit);
   }
@@ -523,7 +532,12 @@
     lastTime = now;
     const locked = title.matches(':focus') || (canHover.matches && title.matches(':hover'));
     const playing = !drag && !selected && !locked && !reduceMotion;
-    if (playing) angle += dt * tau / (compact.matches ? 150 : 300);
+    if (coast && playing) {
+      // Integral of a quadratic slowdown, independent of the display refresh rate.
+      const t = clamp((now - coast.time) / coastDuration);
+      angle = coast.start + coast.speed * coastDuration * (1 - (1 - t) ** 3) / 3;
+      if (t === 1) coast = null;
+    } else if (playing) angle += dt * tau / (compact.matches ? 150 : 300);
     let front = 0;
     let nearest = -Infinity;
     shots.forEach((shot, i) => {
@@ -550,8 +564,8 @@
       featured = choice;
       title.href = choice.hash;
       title.textContent = choice.firstChild.alt;
-      counter.textContent = ' · 0' + (choice.index + 1) + ' / 07';
-      if (!reduceMotion) title.animate([{opacity: .3, transform: 'translateY(4px)'}, {opacity: 1, transform: 'none'}], {duration: 260});
+      counter.textContent = ' · 0' + (choice.index + 1) + ' / ' + String(cases.length).padStart(2, '0');
+      if (!reduceMotion && !drag && !coast) title.animate([{opacity: .3, transform: 'translateY(4px)'}, {opacity: 1, transform: 'none'}], {duration: 260});
     }
     if (playing) scheduleOrbit();
   }
@@ -559,27 +573,70 @@
   const center = orbit.querySelector('.orbit-center');
   title.addEventListener('pointerleave', scheduleOrbit);
   center.addEventListener('focusout', scheduleOrbit);
+  function cancelSpin() {
+    drag = null;
+    coast = null;
+  }
+
+  function pointerAngle(e) {
+    // Undo the projection before measuring the angle around the track.
+    const x = (e.clientX - drag.cx) / radiusX;
+    const y = (e.clientY - drag.cy) / radiusY;
+    return x * x + y * y < .06 ? null : Math.atan2(y, x);
+  }
+
   orbit.addEventListener('pointerdown', e => {
-    if (!e.isPrimary || e.button !== 0 || center.contains(e.target)) return;
+    if (!e.isPrimary) {
+      cancelSpin();
+      return;
+    }
+    if (e.button !== 0) return;
     suppressClick = false;
-    drag = { x: e.clientX, start: angle, id: e.pointerId };
+    coast = null;
+    if (!e.target.closest('.orbit-shot, .orbit-band')) return;
+    const { left, top } = track.getBoundingClientRect();
+    drag = { x: e.clientX, y: e.clientY, cx: left, cy: top, id: e.pointerId,
+      time: e.timeStamp, speed: 0 };
+    drag.last = pointerAngle(e);
   });
-  orbit.addEventListener('pointermove', e => {
+
+  window.addEventListener('pointermove', e => {
     if (drag?.id !== e.pointerId) return;
-    const dx = e.clientX - drag.x;
-    if (!suppressClick && Math.abs(dx) < 7) return;
-    suppressClick = true;
-    orbit.setPointerCapture(e.pointerId);
-    selectShot(null);
-    angle = drag.start - dx / radiusX;
+    if (!suppressClick) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 7) return;
+      suppressClick = true;
+      orbit.setPointerCapture(e.pointerId);
+      selectShot(null);
+    }
+    const current = pointerAngle(e);
+    const dt = e.timeStamp - drag.time;
+    if (current === null || drag.last === null) {
+      drag.speed = 0;
+    } else {
+      const diff = current - drag.last;
+      const change = Math.atan2(Math.sin(diff), Math.cos(diff));
+      angle += change;
+      if (dt > 0) drag.speed += (change / dt - drag.speed) * (1 - Math.exp(-dt / 42));
+    }
+    drag.time = e.timeStamp;
+    drag.last = current;
+    scheduleOrbit();
   });
-  for (const event of ['pointerup', 'pointercancel']) {
+
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     window.addEventListener(event, e => {
       if (drag?.id !== e.pointerId) return;
+      if (event === 'lostpointercapture' && e.target !== orbit) return;
+      const pause = e.timeStamp - drag.time;
+      if (event === 'pointerup' && suppressClick && !reduceMotion && pause < 100) {
+        const speed = Math.max(-.008, Math.min(.008, drag.speed)) * clamp((100 - pause) / 60);
+        if (Math.abs(speed) > .0001) coast = { start: angle, speed, time: e.timeStamp };
+      }
       drag = null;
       scheduleOrbit();
     });
   }
+  reducedMotion.addEventListener('change', cancelSpin);
   const preview = document.querySelector('.project-preview');
   const cover = preview.querySelector('img');
   const previewLink = preview.querySelector('a');
@@ -646,6 +703,7 @@
 
   function showPreview(shot, keyboard = false) {
     if (preview.open) return;
+    cancelSpin();
     if (source) resetPreview();
     source = shot === title ? (featured?.hash === title.hash && featured.isConnected
       ? featured : shots.find(item => item.hash === title.hash)) : shot;

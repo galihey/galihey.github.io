@@ -100,11 +100,11 @@
     bendText?.(0);
   }
   function paintTrail(dt) {
-    if (!brush || !mouseLight || reduceMotion || state.hover < .001) {
+    if (!brush || (!mouseLight && !drift) || reduceMotion || state.hover < .001) {
       clearTrail();
       return false;
     }
-    if (drift) stamp(lightX, lightY);
+    if (drift) return paintDrift();
     if (!stamps.length && !fading) return false;
     const steps = dt * 60;
     brush.globalCompositeOperation = 'source-over';
@@ -220,39 +220,86 @@
     }
   }
 
-  // Joining quadratic curves at the midpoints keeps the velocity continuous.
-  function waypoint(previous) {
-    let point;
-    for (let i = 0; i < 8; i++) {
-      point = { x: random(.05, .95), y: random(.16, .86) };
-      if (!previous || Math.hypot(point.x - previous.x, point.y - previous.y) > .42) break;
+  // Idle motion in portrait coordinates. Each row gives time in seconds,
+  // horizontal offset from centre, height and vertical radius of the stroke.
+  // Leave the return through the chin separate from the descending wireframe.
+  const passes = [
+    [
+      [0,-145,71,5], [.22,-35,82,8], [.36,28,99,10], [.51,-40,124,11],
+      [.68,-112,128,12], [.94,1,145,27], [1.12,117,129,15],
+      [1.34,61,163,13], [1.55,-73,155,15], [1.7,-118,180,10],
+      [1.94,-8,179,12], [2.12,124,200,11], [2.29,62,220,18],
+      [2.53,-10,219,32], [2.84,-129,229,19], [3.19,-195,207,6],
+    ],
+    [
+      [3.94,-167,235,5], [4.23,-48,230,8], [4.37,58,214,11],
+      [4.51,106,225,12], [4.74,28,244,20], [4.96,-99,214,22],
+      [5.12,-61,195,14], [5.33,55,159,28], [5.51,104,144,14],
+      [5.68,7,166,10], [5.87,-75,158,13], [6.04,-128,135,9],
+      [6.25,28,103,23], [6.39,86,99,20], [6.64,-11,78,24],
+      [6.89,-96,77,11], [7.23,-187,95,5],
+    ],
+  ];
+  // Bake the smooth paths once. Draw by age, independent of display frame rate.
+  const samples = [];
+  for (const path of passes) {
+    for (let i = 0; i < path.length - 1; i++) {
+      const a = path[i - 1] || path[i], b = path[i], c = path[i + 1], d = path[i + 2] || c;
+      const count = Math.ceil((c[0] - b[0]) * 60);
+      for (let k = 0; k < count; k++) {
+        const f = k / count;
+        const curve = j => lerp(b[j], c[j], f * f * (3 - 2 * f)) +
+          .5 * f * (1 - f) * ((c[j] - a[j]) * (1 - f) - (d[j] - b[j]) * f);
+        samples.push({ time: lerp(b[0], c[0], f), x: curve(1), y: curve(2), radius: curve(3) });
+      }
     }
-    return point;
   }
 
-  function updateDrift(now) {
+  function paintDrift() {
+    const { phase, cx, cy, sx, sy } = drift;
+    brush.save();
+    brush.globalCompositeOperation = 'source-over';
+    brush.clearRect(0, 0, mask.width, mask.height);
+    brush.setTransform(sx * mask.width, 0, 0, sy * mask.height, cx * mask.width, cy * mask.height);
+    brush.fillStyle = '#fff';
+    brush.beginPath();
+    for (const point of samples) {
+      const age = phase - point.time;
+      if (age < 0) break;
+      if (age > 1.16) continue;
+      const swell = Math.min(1, age * 10) * Math.max(0, 1 - (age / 1.16) ** 2);
+      const ripple = point.x * .046 + point.y * .083;
+      const y = point.y + age * (7 * Math.sin(ripple + phase * 3) + 4 * Math.cos(point.x * .09 - phase * 4));
+      const width = 1 + .26 * Math.sin(ripple - age * 5) + .17 * Math.cos(point.x * .11 + phase * 3);
+      const rx = (14 + point.radius * .74) * swell;
+      const ry = point.radius * width * swell;
+      brush.moveTo(point.x + rx, y);
+      brush.ellipse(point.x, y, rx, ry, 0, 0, 2 * Math.PI);
+    }
+    brush.fill();
+    brush.restore();
+    fading = 1;
+    return true;
+  }
+
+  function updateDrift(now, faceX, faceY, scale, aspect) {
     if (reduceMotion || state.progress > .02 || (state.hovering && !mouseLight)) {
       idleSince = now;
+      if (drift) clearTrail();
       drift = null;
       return;
     }
-    if (now - idleSince < (phone.matches ? 3500 : 2500)) return;
-    if (!drift) {
-      const start = state.hovering ? { x: lightX, y: lightY } : waypoint();
-      if (!state.hovering) resetLight(start.x, start.y);
-      drift = { start, control: start, next: waypoint(start), since: now };
+    const elapsed = now - idleSince - (phone.matches ? 3500 : 2500);
+    if (elapsed < 0 || !brush) return;
+    const phase = (elapsed / 1000) % 9.6;
+    const sx = scale / (480 * aspect), sy = scale / 480;
+    const cx = (1 + faceX) / 2, cy = (1 - faceY) / 2 - 156 * sy;
+    drift = { phase, cx, cy, sx, sy };
+    const tip = samples.find(point => point.time >= phase);
+    if (tip && tip.time - phase < .05) {
+      lightX = cx + tip.x * sx;
+      lightY = cy + tip.y * sy;
     }
-    const duration = 4600;
-    if (now - drift.since >= duration) {
-      const { control, next } = drift;
-      const start = { x: (control.x + next.x) / 2, y: (control.y + next.y) / 2 };
-      drift = { start, control: next, next: waypoint(next), since: now };
-    }
-    const { start, control, next, since } = drift;
-    const t = (now - since) / duration;
-    const curve = (a, b, c) => lerp(lerp(a, b, t), lerp(b, (b + c) / 2, t), t);
-    lightX = curve(start.x, control.x, next.x);
-    lightY = curve(start.y, control.y, next.y);
   }
 
   function updateTrail(t, dt, aspect) {
@@ -270,7 +317,7 @@
     spring.x += spring.vx * dt;
     spring.y += spring.vy * dt;
 
-    if (mouseLight && brush) return;
+    if ((mouseLight || drift) && brush) return;
     bounds[0] = bounds[1] = Infinity;
     bounds[2] = bounds[3] = -Infinity;
     for (let i = 0; i < lobes.length; ++i) {
@@ -297,9 +344,10 @@
 
   function bindTrail(u) {
     gl.uniform1i(u.u_mask, 2);
-    gl.uniform1i(u.u_mouse, !!(mouseLight && brush));
+    const useMask = !!((mouseLight || drift) && brush);
+    gl.uniform1i(u.u_mouse, useMask);
     gl.uniform1f(u.u_light, state.hover);
-    if (state.hover < .001 || (mouseLight && brush)) return;
+    if (state.hover < .001 || useMask) return;
     gl.uniform4fv(u.u_bounds, bounds);
     gl.uniform4fv(u.u_trail, trail);
   }
@@ -409,8 +457,8 @@
       gl.disable(gl.BLEND);
       gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
       gl.viewport(0, 0, size, size);
-      pass(texture, scratch, 1, 0);
-      pass(scratch, texture, 0, 1);
+      pass(texture, scratch, drift ? .68 : 1, 0);
+      pass(scratch, texture, 0, drift ? .42 : 1);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, state.width, state.height);
       gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -605,7 +653,7 @@
       vec2 radial = delta / max(radius, .025);
       vec2 swirl = vec2(-radial.y, radial.x);
       float wave = sin(radius * 39. - u_time * 5.);
-      float mobility = photon ? 1.7 : (.27 + seed * .79) * (1. - a_col.b * .55);
+      float mobility = photon ? 1.7 : (.10 + seed * .29) * (1. - a_col.b * .8);
       vec2 push = radial * (.014 + .017 * wave) + swirl * .029 + .12 * u_velocity;
       ndc += nearPtr * mobility * (push + drift * .018) / aspect;
       // Волна от волос к плечам. Смещение обратимо и закреплено за каждой точкой.
@@ -652,7 +700,7 @@
       v_col = vec4(mix(pigment, luminous, u_dark), intensity * pulse);
       // Пока видна фотография, у контура остаётся лишь тёплая полупрозрачная пыль.
       float reflected = flow(vec2(.5 + .5 * ndc.x, .5 - .5 * ndc.y));
-      float surface = max(smoothstep(0., .3, u_particleMix), max(nearPtr, .55 * reflected));
+      float surface = max(smoothstep(0., .3, u_particleMix), max(nearPtr, smoothstep(.08, .85, reflected)));
       v_col.rgb = mix(vec3(.64, .52, .40), v_col.rgb, surface);
       v_col.a *= mix(.065 * a_col.a, 1., surface);
       if (flight > 0.) {
@@ -865,6 +913,13 @@
     );
     ctx1.lineWidth = 5;
     ctx1.stroke(rightRim);
+    // Recover only washed-out parts of the left rim, using the existing face samples.
+    // Keep the density and random sequence identical everywhere else.
+    ctx1.lineWidth = 4;
+    ctx1.stroke(new Path2D(
+      'M236 301 Q236 293 253 279 Q258 276 326 277 ' +
+      'M236 301 C244 350 248 361 281 361 Q319 364 325 355 Q336 344 347 303'
+    ));
     const frameMask = ctx1.getImageData(0, 0, sw, sh).data;
     // У перемычки блик слева и тень справа. Берём весь силуэт между линзами
     // независимо от яркости фото, сохраняя исходную выборку точек портрета.
@@ -895,7 +950,8 @@
         if (rand() > (darkRim ? rimDensity : faceDensity)) continue;
         const bridgeFill = !darkRim && y >= 277 && y < 300 && x >= 329 && x < 391 &&
           ctx1.isPointInPath(bridge, x + .5, y + .5);
-        const rim = darkRim || bridgeFill;
+        const leftHighlight = x < 348 && y > 273 && y < 365 && frameMask[idx + 3] > 115;
+        const rim = darkRim || bridgeFill || leftHighlight;
         const value = rim ? .98 : clamp(.41 * light + .92 * tone - .065, .04, 1);
         const px = (x + rand() - .5) / sw;
         const py = (y + rand() - .5) / sh;
@@ -931,8 +987,17 @@
       }
     }
 
+    // Sample the same alpha boundary used to place the particles. Exclude
+    // the neck below the ears, where the jaw has no transparent background.
+    const edges = [];
+    for (let y = 90; y < 400; y += 2) {
+      let left = 185, right = 535;
+      while (left < right && alpha(left, y) < 128) left++;
+      while (right > left && alpha(right, y) < 128) right--;
+      if (right - left > 12) edges.push([left, right, y]);
+    }
     return {
-      backgroundCount, surfaceCount,
+      backgroundCount, surfaceCount, edges,
       depth: dData,
       pos: new Float32Array(pos),
       col: new Float32Array(col),
@@ -942,77 +1007,127 @@
   }
 
   // Coordinates in the 360 x 480 frontal portrait, with depth sampled from the mesh.
-  async function buildDraft(depth) {
+  async function buildDraft(depth, edges) {
     let slice = performance.now();
     const guide = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     const nodes = [];
-    async function trace(path, weight = 1) {
+    function vertex(x, y, z) {
+      const index = 4 * (Math.round(y * 2) * 720 + Math.round(x * 2));
+      return [x / 180 - 1, 1 - y / 240, z ?? depth[index] / 850];
+    }
+    function line(a, b, weight) {
+      nodes.push(...a, weight, ...b, weight);
+    }
+    async function trace(path, weight = 1, scale = 1) {
       guide.setAttribute('d', path);
       const length = guide.getTotalLength();
-      const segments = Math.ceil(length / 2);
-      const phase = (nodes.length * 0.0137) % 1;
+      const segments = Math.ceil(length * scale / 2);
+      let prev;
       for (let i = 0; i <= segments; i++) {
         if (i % 16 === 0 && performance.now() - slice > 8) {
           await yieldTask();
           slice = performance.now();
         }
         const { x, y } = guide.getPointAtLength(length * i / segments);
-        const index = 4 * (Math.round(y * 2) * 720 + Math.round(x * 2));
-        const vertex = [x / 180 - 1, 1 - y / 240, depth[index] / 850, i / segments, phase, weight];
-        if (i) nodes.push(...vertex);
-        if (i < segments) nodes.push(...vertex);
+        const point = vertex(x * scale, y * scale);
+        if (prev) line(prev, point, weight);
+        prev = point;
       }
     }
-    await trace('M106 148 C95 56 144 39 192 42 S264 86 254 149 L243 201 Q239 234 199 264 Q181 273 160 264 Q122 238 118 204 Z');
-    await trace('M108 143 Q109 62 166 80 T253 133');
-    await trace('M113 141 Q150 134 176 141 Q181 147 173 163 Q166 184 140 181 Q121 181 117 159 Z', 1.7);
-    await trace('M184 141 Q208 135 246 141 L242 162 Q239 185 207 181 Q187 181 184 141 Z', 1.7);
-    await trace('M98 146 Q180 129 263 146', 1.4);
-    await trace('M173 149 Q180 144 187 149', 1.4);
-    await trace('M167 161 L157 198 Q180 212 200 198 L190 159');
-    await trace('M146 226 Q165 222 180 225 Q192 222 214 226 Q179 245 146 226');
-    for (let k = -3; k <= 3; k += 3) {
-      const dx = k * 18;
-      await trace(`M180 42 C${180+dx} 42 ${180+dx*1.32} 117 ${180+dx} 187 Q${180+dx*.88} 246 180 269`, .38);
+    // Smooth stray hairs along the edge without rounding off the ears.
+    const [leftEar, rightEar, earY] = edges[edges.length - 1];
+    const crown = (edges[0][0] + edges[0][1]) / 4;
+    const top = (edges[0][2] - 1) / 2;
+    const sections = [[crown, crown, top]];
+    for (let i = 0; i < edges.length; i++) {
+      const radius = Math.min(edges[i][2] < 240 ? 5 : 2, i, edges.length - 1 - i);
+      const row = [0, 0, edges[i][2] / 2];
+      for (let k = -radius; k <= radius; k++) {
+        row[0] += edges[i + k][0] / (4 * radius + 2);
+        row[1] += edges[i + k][1] / (4 * radius + 2);
+      }
+      const prev = sections.at(-1);
+      for (const side of [0, 1]) line(vertex(prev[side], prev[2]), vertex(row[side], row[2]), 1.4);
+      sections.push(row);
     }
-    for (let k = 1; k < 12; k += 3) {
-      const y = 54 + k * 18;
-      const w = 88 * Math.sqrt(1 - ((y - 149) / 121) ** 2);
-      await trace(`M${180-w} ${y} q${w} ${(y-130)*.35} ${w*2} 0`, .42);
+
+    // Cross sections follow the alpha silhouette, then the jaw below the ears.
+    // The front samples the relief. The dimmer rear arcs turn behind the temples.
+    const rings = sections.filter((_row, i) => i && (i % 7 === 1 || i === sections.length - 1));
+    rings.push([120,242,207], [122,240,215], [125,237,223], [129,233,231],
+      [134,228,239], [141,222,247], [148,215,254], [158,204,261], [169,193,266], [181,181,267]);
+    const cols = 26;
+    let previous = [vertex(crown, top)];
+    for (const [left, right, y] of rings) {
+      const row = [];
+      const width = (right - left) / 2;
+      for (let i = 0; i <= cols; i++) {
+        const angle = Math.PI * i / cols;
+        const x = left + width * (1 - Math.cos(angle));
+        const bow = Math.sin(angle) * width / 74;
+        const point = vertex(x, y + bow * (y - 156) * .065);
+        row.push(point);
+        if (i) line(row[i - 1], point, .46);
+        line(previous[i] || previous[0], point, .42);
+        if (i && previous.length > 1) {
+          if (i <= cols / 2) line(previous[i - 1], point, .32);
+          else line(previous[i], row[i - 1], .32);
+        }
+      }
+      let back = row[cols];
+      for (let i = 1; i < cols; i++) {
+        const angle = Math.PI * i / cols;
+        const sin = Math.sin(angle);
+        const z = lerp(row[cols][2], row[0][2], i / cols) - .38 * sin * width / 74;
+        const point = vertex(left + width * (1 + Math.cos(angle)), y - 5 * sin, z);
+        row.push(point);
+        line(back, point, .20);
+        if (previous.length > 1) line(previous[cols + i], point, .16);
+        back = point;
+      }
+      line(back, row[0], .20);
+      previous = row;
     }
+    await trace(`M${leftEar/2} ${earY/2} L119 199 C121 222 127 239 147 254 Q165 269 181 267 Q199 269 216 254 C236 238 242 222 243 201 Q247 203 ${rightEar/2} ${earY/2}`, 1.45);
+    await trace('M109 159 Q114 152 116 165 L118 192 Q116 183 111 180', .68);
+    await trace('M253 159 Q247 154 246 167 L245 192 Q248 183 251 180', .68);
+    await trace('M109 149 Q113 110 139 87 C165 90 207 87 231 110 Q249 119 251 147', .75);
+    await trace('M116 147 Q121 138 130 138 L166 138 Q178 138 174 152 L166 172 Q162 182 151 181 L134 180 Q119 179 116 147 Z', 1.38);
+    await trace('M188 141 Q196 137 232 139 Q243 140 241 151 C239 175 235 181 222 181 L205 180 Q194 180 188 151 Z', 1.38);
+    await trace('M165 139 L196 139', 1.25);
+    await trace('M174 149 Q181 143 188 149', 1.25);
+    await trace('M172 162 Q171 179 162 193 Q158 201 171 201 Q180 207 189 201 Q201 201 196 193 L189 163', .9);
     return new Float32Array(nodes);
   }
 
   const draftVS = `#version 300 es
   precision highp float;
   in vec3 a_pos;
-  in vec3 a_trace;
-  uniform float u_time, u_visibility, u_scale;
-  out float v_light;
+  in float a_weight;
+  uniform float u_visibility;
+  out float v_weight, v_height;
   ${projection}
+  ${cursorField}
   void main() {
-    float cycle = fract(u_time / 7.8);
-    float age = cycle - .105 * a_trace.y - .28 * a_trace.x;
-    float stroke = smoothstep(0., .045, age);
-    float tip = exp(-pow(abs(age - .023) * 62., 2.));
-    float fade = 1. - smoothstep(.49, .81, cycle);
-    v_light = (.58 * stroke + .74 * tip) * fade * a_trace.z * u_visibility;
-    vec3 p = a_pos;
-    float spread = .018 + min(.105, .13 * u_aspect) * smoothstep(.04, .69, cycle);
-    p.xy += (p.xy - vec2(0.,.36)) * spread;
-    p.x += sin(u_time * 1.3) * (p.z - .10) * .55;
-    p.y += .035 * smoothstep(.12, .8, cycle);
-    gl_Position = vec4(projectFace(p), 0., 1.);
-    gl_PointSize = max(1., u_scale * (1.6 + tip * 2.4));
+    vec2 ndc = projectFace(a_pos);
+    float lit = flow(vec2(.5 + .5 * ndc.x, .5 - .5 * ndc.y));
+    v_weight = a_weight * u_visibility * (1. - smoothstep(.12, .88, lit));
+    v_height = (.8 - a_pos.y) / .92;
+    gl_Position = vec4(ndc, 0., 1.);
   }`;
   const draftFS = `#version 300 es
   precision highp float;
-  in float v_light;
-  uniform float u_dark;
+  in float v_weight, v_height;
+  uniform float u_dark, u_time;
   out vec4 outColor;
   void main() {
-    vec3 ink = mix(vec3(.24,.245,.25), vec3(.81,.825,.84), u_dark);
-    outColor = vec4(ink, clamp(v_light * .46, 0., 1.));
+    // All edges share one descending front, irrespective of vertex order.
+    float age = u_time - .75 * v_height;
+    float head = smoothstep(0., .028, age);
+    float tail = 1. - smoothstep(.075, .26, age);
+    float ghost = .18 * (1. - smoothstep(.35, .97, u_time));
+    vec3 ink = mix(vec3(.12,.14,.16), vec3(.87,.91,.94), u_dark);
+    outColor = vec4(ink, 0.5 * min(.82, v_weight * head * (.64 * tail + ghost)));
   }`;
 
   function setupTilt(signal) {
@@ -1186,9 +1301,9 @@
       gl.vertexAttribPointer(bgPosLoc, 2, gl.FLOAT, false, 0, 0);
 
       // Буферы частиц
-      const draft = await buildDraft(ptData.depth);
+      const draft = await buildDraft(ptData.depth, ptData.edges);
       const { count, surfaceCount, backgroundCount } = ptData;
-      const draftCount = draft.length / 6;
+      const draftCount = draft.length / 4;
       await yieldTask();
       const ptVao = gl.createVertexArray();
       gl.bindVertexArray(ptVao);
@@ -1214,10 +1329,10 @@
       const draftBuffer = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, draftBuffer);
       gl.bufferData(gl.ARRAY_BUFFER, draft, gl.STATIC_DRAW);
-      for (const [attr, offset] of [['a_pos', 0], ['a_trace', 12]]) {
+      for (const [attr, offset] of [['a_pos', 0], ['a_weight', 12]]) {
         const location = gl.getAttribLocation(draftProg, attr);
         gl.enableVertexAttribArray(location);
-        gl.vertexAttribPointer(location, 3, gl.FLOAT, false, 24, offset);
+        gl.vertexAttribPointer(location, offset ? 1 : 3, gl.FLOAT, false, 16, offset);
       }
 
       // Mesh
@@ -1240,7 +1355,7 @@
         'u_scale', 'u_center', 'u_portraitScale', 'u_particleMix',
         'u_pointerNdc', 'u_velocity', ...lightUniforms, 'u_dispersion', 'u_fade', 'u_orbit',
       ]);
-      const draftU = getU(draftProg, ['u_time','u_aspect','u_yaw','u_pitch','u_scale',
+      const draftU = getU(draftProg, ['u_time','u_aspect','u_yaw','u_pitch', ...lightUniforms,
         'u_center','u_portraitScale','u_dark','u_visibility']);
       const meshU = getU(meshProg, [
         'u_photo', 'u_depth', 'u_time', ...lightUniforms, 'u_aspect', 'u_yaw', 'u_pitch',
@@ -1288,20 +1403,19 @@
       const lifetime = new AbortController();
       const { signal } = lifetime;
       const tilt = setupTilt(signal);
-      let viewX = 0, viewY = 0;
+      let viewX = 0, viewY = 0, sweepStart;
 
       function render(now) {
         state.rafId = 0;
         const dt = state.lastTime ? Math.min((now - state.lastTime) * 0.001, 0.05) : 0.016;
+        if (!state.lastTime) sweepStart = idleSince = now;
         state.lastTime = now;
         const t = reduceMotion ? 0 : now * 0.001;
 
         const smooth = reduceMotion ? 1 : 1 - Math.exp(-dt * 11);
         state.pointerX = lerp(state.pointerX, state.targetX, smooth);
         state.pointerY = lerp(state.pointerY, state.targetY, smooth);
-        updateDrift(now);
-        const fade = drift && !mouseLight ? .65 : 7;
-        state.hover = lerp(state.hover, (state.hovering || drift) && !reduceMotion ? 1 : 0, reduceMotion ? 1 : 1 - Math.exp(-dt * fade));
+        const aspect = state.width / state.height;
         const drag = Math.exp(-dt * 6);
         state.vx *= drag;
         state.vy *= drag;
@@ -1314,7 +1428,8 @@
 
         const floatY = reduceMotion ? 0 : .012 * Math.sin(t * 1.08) * (1 - progress);
 
-        const aspect = state.width / state.height;
+        // Keep the photo at its original size. The drawing and light share one projection.
+        const lightScale = portraitScale;
         const scale = state.height * portraitScale / 800;
         const ease = reduceMotion ? 1 : 1 - Math.exp(-dt * 8);
         // Move the entire portrait in depth until a real orientation sample arrives.
@@ -1330,6 +1445,9 @@
         const pitch = reduceMotion ? 0 : viewY * .105 + (tilt.ready ? 0 : nod);
         const faceX = viewX * Math.min(.072, .04 / aspect);
         const faceY = centerY + floatY - viewY * .024;
+        updateDrift(now, faceX, faceY, lightScale, aspect);
+        const hover = (state.hovering || drift) && !reduceMotion ? 1 : 0;
+        state.hover = lerp(state.hover, hover, reduceMotion ? 1 : 1 - Math.exp(-dt * 7));
         updateTrail(t, dt, aspect);
         if (paintTrail(dt) || maskCleared) {
           maskCleared = false;
@@ -1364,7 +1482,7 @@
         gl.uniform1f(ptU.u_dark, state.darkMix);
         gl.uniform1f(ptU.u_scale, scale);
         gl.uniform2f(ptU.u_center, faceX, faceY);
-        gl.uniform1f(ptU.u_portraitScale, portraitScale);
+        gl.uniform1f(ptU.u_portraitScale, lightScale);
         gl.uniform1f(ptU.u_particleMix, state.particleMix);
         gl.uniform2f(ptU.u_pointerNdc, ptrNdcX, ptrNdcY);
         gl.uniform2f(ptU.u_velocity, state.vx, state.vy);
@@ -1406,16 +1524,16 @@
           gl.drawElements(gl.TRIANGLES, meshGeo.indices.length, gl.UNSIGNED_SHORT, 0);
         }
 
-        if (!reduceMotion && state.particleMix < .999 && t % 7.8 < 6.4) {
+        if (!reduceMotion && state.particleMix < .999) {
           gl.useProgram(draftProg);
           gl.bindVertexArray(draftVao);
-          gl.uniform1f(draftU.u_time, t);
+          gl.uniform1f(draftU.u_time, ((now - sweepStart) % 2000) / 2000);
           gl.uniform1f(draftU.u_aspect, aspect);
           gl.uniform1f(draftU.u_yaw, yaw);
           gl.uniform1f(draftU.u_pitch, pitch);
           gl.uniform2f(draftU.u_center, faceX, faceY);
-          gl.uniform1f(draftU.u_portraitScale, portraitScale);
-          gl.uniform1f(draftU.u_scale, scale);
+          gl.uniform1f(draftU.u_portraitScale, lightScale);
+          bindTrail(draftU);
           gl.uniform1f(draftU.u_dark, state.darkMix);
           gl.uniform1f(draftU.u_visibility, 1 - state.particleMix);
           gl.drawArrays(gl.LINES, 0, draftCount);
@@ -1449,6 +1567,10 @@
         state.vx = clamp((nx - state.targetX) * 6.0, -0.5, 0.5);
         state.vy = clamp((state.targetY - ny) * 6.0, -0.5, 0.5);
         mouseLight = e.pointerType === 'mouse';
+        if (drift) {
+          clearTrail();
+          resetLight(nx, ny);
+        }
         if (mouseLight && brush) stamp(nx, ny);
         idleSince = performance.now();
         if (!drift && !state.hovering) {
@@ -1465,6 +1587,7 @@
       let contact = null;
       function settle() {
         contact = null;
+        if (drift) clearTrail();
         drift = null;
         idleSince = performance.now();
         state.hovering = false;
