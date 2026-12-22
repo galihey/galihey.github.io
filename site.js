@@ -78,7 +78,6 @@
     scrollFrame = progress === targetProgress ? 0 : requestAnimationFrame(drawScene);
     const rendered = hero.classList.contains('has-webgl');
     const darkness = rendered ? ramp(.06, .4, progress) * (1 - ramp(.73, 1, progress)) : 0;
-    if (reduceMotion || targetProgress > 0) loadCovers();
     const gallery = rendered ? ramp(.76, 1, progress) : ramp(.36, .72, progress);
     const hud = rendered ? ramp(.01, .15, progress) : gallery;
     indexButton.classList.toggle('is-visible', reduceMotion || gallery > .9);
@@ -125,6 +124,10 @@
     }
     const target = document.getElementById(hash.slice(1));
     const panel = target?.closest('.panel');
+    if (panel?.id === 'projects') {
+      const preview = target.querySelector('.case-media:not([hidden]) video');
+      if (preview) showPoster(preview);
+    }
     if (panel) panel.open = true;
     if (target?.matches('.more-projects details')) target.open = true;
     return target;
@@ -218,6 +221,14 @@
   }
 
   if ('IntersectionObserver' in window) {
+    // Подготовить обложку до прокрутки к карточке. Видео запускает только наблюдатель видимости.
+    const posters = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        showPoster(entry.target.querySelector('video'));
+        posters.unobserve(entry.target);
+      }
+    }, { rootMargin: '1200px 0px' });
     const observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
         const video = entry.target.querySelector('video');
@@ -232,6 +243,7 @@
     });
     previews.forEach(video => {
       video.addEventListener('error', syncPlayback);
+      posters.observe(video.parentElement);
       observer.observe(video.parentElement);
     });
     reducedMotion.addEventListener('change', syncPlayback);
@@ -461,12 +473,16 @@
   });
   window.addEventListener('popstate', () => setLanguage(russianURL()));
 
-  // Обложки нужны к началу сборки кольца. Начинаем загрузку при первой прокрутке.
-  let coversReady = false;
-  function loadCovers() {
-    if (coversReady) return;
-    coversReady = true;
-    for (const shot of shots) shot.firstChild.src = shot.firstChild.dataset.src;
+  async function loadCovers() {
+    const batch = shots;
+    // Первая карточка использует тот же файл, что и миниатюры кольца.
+    showPoster(previews[0]);
+    await Promise.allSettled(batch.map(shot => {
+      const image = shot.firstChild;
+      image.src = image.dataset.src;
+      return image.decode();
+    }));
+    if (batch === shots) window.dispatchEvent(new Event('covers-ready'));
   }
 
   function layoutOrbit() {
@@ -506,8 +522,7 @@
         return shot;
       });
       track.replaceChildren(...shots);
-      coversReady = false;
-      if (reduceMotion || progress > 0) loadCovers();
+      if (document.readyState === 'complete') loadCovers();
     }
     scheduleOrbit();
   }
@@ -790,6 +805,8 @@
   orbit.hidden = false;
   hero.classList.add('has-orbit');
   layoutOrbit();
+  // Сначала даём загрузиться портрету и стилям, затем готовим текущее кольцо под AG.
+  if (document.readyState !== 'complete') window.addEventListener('load', loadCovers, { once: true });
   new ResizeObserver(layoutOrbit).observe(orbit);
   document.addEventListener('visibilitychange', scheduleOrbit);
   window.addEventListener('hero-fallback', updateHeader);

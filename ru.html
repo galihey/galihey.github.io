@@ -11,7 +11,7 @@
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://galihey.github.io/ru.html">
   <meta property="og:title" content="Анатолий Галиханов — сайты, приложения и ИИ-помощники" data-ru-content="Анатолий Галиханов — сайты, приложения и ИИ-помощники" data-en-content="Anatoly Galikhanov — Websites, apps and AI assistants">
-  <meta property="og:description" content="Семь работ от подбора кровли до ИИ-помощника с цитатами из документов." data-ru-content="Семь работ от подбора кровли до ИИ-помощника с цитатами из документов." data-en-content="Explore seven projects, from a roofing selector to a document assistant that quotes its sources.">
+  <meta property="og:description" content="Сайты, приложения и ИИ-помощники — от подбора кровли до чат-бота с цитатами из документов." data-ru-content="Сайты, приложения и ИИ-помощники — от подбора кровли до чат-бота с цитатами из документов." data-en-content="Explore websites, apps and AI assistants, from a roofing selector to a chatbot that cites its sources.">
   <meta property="og:image" content="https://galihey.github.io/assets/portrait-front.webp">
   <meta property="og:locale" content="ru_RU" data-ru-content="ru_RU" data-en-content="en_US">
   <link rel="canonical" href="https://galihey.github.io/ru.html">
@@ -38,8 +38,8 @@
       91%, 100% { stroke-dashoffset: -100; }
     }
   </style>
-  <script src="./hero-3d.js?v=7ce5e5ce7e26" defer=""></script>
-  <script src="./site.js?v=9c2d7157c606" defer=""></script>
+  <script src="./hero-3d.js?v=2432be2113be" defer=""></script>
+  <script src="./site.js?v=1825e2333490" defer=""></script>
 </head>
 <body>
   <div id="intro-ag" hidden="" aria-hidden="true">
@@ -62,16 +62,23 @@
     (() => {
       if (location.hash && location.hash !== '#top') return;
       const intro = document.getElementById('intro-ag');
-      const events = ['first-frame-ready', 'hero-ready', 'pointerdown', 'keydown', 'focusin', 'wheel', 'pagehide'];
+      const pending = new Set(['first-frame-ready', 'hero-ready', 'covers-ready']);
+      const events = [...pending, 'hero-fallback', 'pointerdown', 'keydown', 'focusin', 'wheel', 'pagehide'];
       const finish = () => {
-        clearTimeout(show);
         clearTimeout(limit);
         intro.hidden = true;
-        events.forEach(type => window.removeEventListener(type, finish, true));
+        events.forEach(type => window.removeEventListener(type, handle, true));
       };
-      const show = setTimeout(() => { intro.hidden = false; }, Math.max(0, 1000 - performance.now()));
-      const limit = setTimeout(finish, 8000);
-      events.forEach(type => window.addEventListener(type, finish, { capture: true, passive: true }));
+      intro.hidden = false;
+      const handle = event => {
+        if (['first-frame-ready', 'hero-ready', 'hero-fallback', 'covers-ready'].includes(event.type)) {
+          pending.delete(event.type === 'hero-fallback' ? 'hero-ready' : event.type);
+          if (pending.size) return;
+        }
+        finish();
+      };
+      const limit = setTimeout(finish, 10000);
+      events.forEach(type => window.addEventListener(type, handle, { capture: true, passive: true }));
     })();
   </script>
   <link rel="stylesheet" href="./tokens.css">

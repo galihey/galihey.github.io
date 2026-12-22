@@ -1685,19 +1685,28 @@
       wake();
     } catch (err) {
       console.warn('WebGL2 fallback active:', err);
+      window.dispatchEvent(new Event('hero-fallback'));
       hero.classList.remove('has-webgl');
     }
   }
 
   async function start() {
-    if (reducedMotion.matches) return;
+    if (reducedMotion.matches) {
+      window.dispatchEvent(new Event('hero-fallback'));
+      return;
+    }
     reducedMotion.removeEventListener('change', start);
+    // Отделяем создание контекста от разбора скрипта и настройки событий.
+    await yieldTask();
     gl = canvas.getContext('webgl2', {
       alpha: true,
       antialias: true,
       powerPreference: 'high-performance',
     });
-    if (!gl) return;
+    if (!gl) {
+      window.dispatchEvent(new Event('hero-fallback'));
+      return;
+    }
     await yieldTask();
     init();
   }
