@@ -25,6 +25,14 @@
     }
     #intro-ag svg { width: clamp(94px, 24vw, 158px); height: auto; }
     @media (prefers-reduced-motion: no-preference) {
+      #intro-ag.is-leaving {
+        pointer-events: none;
+        animation: ag-out 1s cubic-bezier(.33,0,.2,1) forwards;
+      }
+      #intro-ag.is-leaving svg {
+        opacity: 0; transform: scale(1.03);
+        transition: opacity .38s cubic-bezier(.22,1,.36,1), transform .5s cubic-bezier(.22,1,.36,1);
+      }
       #intro-ag .pen {
         stroke-dasharray: 100 100;
         animation: ag-trace 1s cubic-bezier(.42,0,.4,1) infinite;
@@ -32,13 +40,17 @@
       #intro-ag .pen-a { animation-delay: -.09s; }
       #intro-ag .pen-g { animation-delay: .09s; stroke-dashoffset: 100; }
     }
+    @keyframes ag-out {
+      0% { opacity: 1; }
+      100% { opacity: 0; }
+    }
     @keyframes ag-trace {
       0% { stroke-dashoffset: 100; }
       34%, 57% { stroke-dashoffset: 0; }
       91%, 100% { stroke-dashoffset: -100; }
     }
   </style>
-  <script src="./hero-3d.js?v=e6f8752158b2" defer=""></script>
+  <script src="./hero-3d.js?v=ce8929e3478a" defer=""></script>
   <script src="./site.js?v=1825e2333490" defer=""></script>
 </head>
 <body>
@@ -64,20 +76,31 @@
       const intro = document.getElementById('intro-ag');
       const pending = new Set(['first-frame-ready', 'hero-ready', 'covers-ready']);
       const events = [...pending, 'hero-fallback', 'pointerdown', 'keydown', 'focusin', 'wheel', 'pagehide'];
-      const finish = () => {
+      let leaving = 0;
+      const hide = () => {
         clearTimeout(limit);
+        clearTimeout(leaving);
         intro.hidden = true;
+        intro.classList.remove('is-leaving');
         events.forEach(type => window.removeEventListener(type, handle, true));
+      };
+      const finish = instant => {
+        clearTimeout(limit);
+        if (instant || matchMedia('(prefers-reduced-motion: reduce)').matches) return hide();
+        if (leaving) return;
+        intro.classList.add('is-leaving');
+        leaving = setTimeout(hide, 1020);
       };
       intro.hidden = false;
       const handle = event => {
         if (['first-frame-ready', 'hero-ready', 'hero-fallback', 'covers-ready'].includes(event.type)) {
           pending.delete(event.type === 'hero-fallback' ? 'hero-ready' : event.type);
           if (pending.size) return;
+          return finish(false);
         }
-        finish();
+        finish(true);
       };
-      const limit = setTimeout(finish, 10000);
+      const limit = setTimeout(() => finish(false), 10000);
       events.forEach(type => window.addEventListener(type, handle, { capture: true, passive: true }));
     })();
   </script>
