@@ -30,6 +30,7 @@
   const scriptURL = document.currentScript?.src;
   const hero = document.querySelector('.hero');
   const canvas = document.getElementById('hero-gl');
+  const intro = document.getElementById('intro-ag');
   if (!hero || !canvas) return;
 
   let gl;
@@ -76,7 +77,9 @@
   const spring = { x: .54, y: .42, vx: 0, vy: 0 };
   let lightX = .54, lightY = .42;
   const phone = matchMedia('(max-width: 44rem), (max-height: 580px) and (pointer: coarse)');
+  const desktopIdle = () => mouseLight && !phone.matches;
   let idleSince = performance.now(), drift = null;
+  let desktopCycle = null, desktopPassCount = 0, lastRandomKind = -1;
 
   // The desktop trail follows the December 12 prototype (d478edf).
   const mask = document.createElement('canvas');
@@ -100,11 +103,12 @@
     bendText?.(0);
   }
   function paintTrail(dt) {
-    if (!brush || (!mouseLight && !drift) || reduceMotion || state.hover < .001) {
+    const driftActive = !!drift?.active;
+    if (!brush || (!mouseLight && !driftActive) || reduceMotion || (state.hover < .001 && !driftActive)) {
       clearTrail();
       return false;
     }
-    if (drift) return paintDrift();
+    if (driftActive) return paintDrift();
     if (!stamps.length && !fading) return false;
     const steps = dt * 60;
     brush.globalCompositeOperation = 'source-over';
@@ -241,33 +245,127 @@
     ],
   ];
   // Bake the smooth paths once. Draw by age, independent of display frame rate.
-  const samples = [];
-  for (const path of passes) {
-    for (let i = 0; i < path.length - 1; i++) {
-      const a = path[i - 1] || path[i], b = path[i], c = path[i + 1], d = path[i + 2] || c;
-      const count = Math.ceil((c[0] - b[0]) * 60);
-      for (let k = 0; k < count; k++) {
-        const f = k / count;
-        const curve = j => lerp(b[j], c[j], f * f * (3 - 2 * f)) +
-          .5 * f * (1 - f) * ((c[j] - a[j]) * (1 - f) - (d[j] - b[j]) * f);
-        samples.push({ time: lerp(b[0], c[0], f), x: curve(1), y: curve(2), radius: curve(3) });
+  function bakePaths(pathList) {
+    const baked = [];
+    for (const path of pathList) {
+      for (let i = 0; i < path.length - 1; i++) {
+        const a = path[i - 1] || path[i], b = path[i], c = path[i + 1], d = path[i + 2] || c;
+        const count = Math.max(4, Math.ceil((c[0] - b[0]) * 60));
+        for (let k = 0; k < count; k++) {
+          const f = k / count;
+          const curve = j => lerp(b[j], c[j], f * f * (3 - 2 * f)) +
+            .5 * f * (1 - f) * ((c[j] - a[j]) * (1 - f) - (d[j] - b[j]) * f);
+          baked.push({ time: lerp(b[0], c[0], f), x: curve(1), y: curve(2), radius: curve(3) });
+        }
       }
     }
+    return baked;
+  }
+
+  const DESKTOP_SPEED = .5;
+  const TAIL_LIFE = 1.16;
+  let mobileSamples = null;
+  let firstDesktopSamples = null;
+
+  function assignPassTimes(nodes) {
+    const timed = [[0, ...nodes[0]]];
+    let total = 0;
+    for (let i = 1; i < nodes.length; i++) {
+      const prev = nodes[i - 1], cur = nodes[i];
+      total += Math.max(.18, Math.hypot(cur[0] - prev[0], cur[1] - prev[1]) / 430) * random(.88, 1.14);
+      timed.push([total, ...cur]);
+    }
+    const k = total > 0 ? clamp(total, 2.3, 3.6) / total : 1;
+    for (const row of timed) row[0] *= k;
+    return timed;
+  }
+
+  // Со второго пролёта на ПК строим более случайную траекторию в координатах портрета.
+  function buildRandomDesktopPass() {
+    const kinds = [0, 1, 2, 3].filter(id => id !== lastRandomKind);
+    const kind = kinds[Math.floor(Math.random() * kinds.length)];
+    lastRandomKind = kind;
+    const flip = Math.random() < .5 ? 1 : -1;
+    const vDir = Math.random() < .5 ? 1 : -1;
+    const nodes = [];
+    const add = (x, y, r) => nodes.push([clamp(x, -195, 175), clamp(y, 70, 246), clamp(r, 5, 31)]);
+
+    if (kind === 0) {
+      // Волнообразная змейка снизу вверх (или сверху вниз) с переменными размахами.
+      const y0 = vDir > 0 ? random(224, 242) : random(72, 86);
+      const y1 = vDir > 0 ? random(74, 92) : random(220, 240);
+      const swings = Math.random() < .5 ? 4 : 5;
+      add(flip * random(-190, -145), y0 + random(-8, 8), random(5, 7));
+      for (let i = 1; i < swings * 2; i++) {
+        const x = flip * (i % 2 ? 1 : -1) * random(58, 128) + random(-24, 24);
+        add(x, lerp(y0, y1, i / (swings * 2)) + random(-14, 14), random(11, 28));
+      }
+      add(flip * random(-195, -145) * (swings % 2 ? 1 : -1), y1 + random(-8, 10), random(5, 7));
+    } else if (kind === 1) {
+      // Диагональный перекат через очки и щёки с асимметричными изгибами.
+      const x0 = flip * random(-185, -145), x1 = -flip * random(-175, -135);
+      const y0 = vDir > 0 ? random(76, 104) : random(214, 242);
+      const y1 = vDir > 0 ? random(212, 240) : random(76, 104);
+      const freq = random(3.0, 4.2), shift = random(-.5, .5);
+      add(x0, y0, random(5, 7));
+      for (let i = 1; i < 11; i++) {
+        const u = i / 11, wave = Math.sin(u * Math.PI * freq + shift);
+        add(lerp(x0, x1, u) + wave * random(64, 112), lerp(y0, y1, u) - wave * random(18, 38), random(12, 28));
+      }
+      add(x1, y1, random(5, 7));
+    } else if (kind === 2) {
+      // Плавная петля / восьмёрка через центр лица и линзы.
+      const rx = random(82, 124), ry = random(52, 74), cy = random(146, 168), p0 = random(-.4, .4);
+      add(flip * random(-188, -148), cy + vDir * random(-48, 48), random(5, 7));
+      for (let i = 0; i <= 11; i++) {
+        const a = (i / 11) * Math.PI * 2 + p0;
+        add(flip * Math.sin(a) * rx + random(-14, 14), cy + vDir * Math.sin(a * 1.5) * ry + random(-10, 10), random(11, 29));
+      }
+      add(-flip * random(-180, -140), cy - vDir * random(-45, 45), random(5, 7));
+    } else {
+      // Каскад с разворотом через лоб/висок, спуск по одной стороне и выход через другую.
+      const topY = vDir > 0 ? random(76, 100) : random(216, 240);
+      const botY = vDir > 0 ? random(218, 242) : random(76, 100);
+      const midY = random(138, 174);
+      add(flip * random(-182, -140), topY + random(-6, 10), random(5, 7));
+      add(flip * random(-45, 25), lerp(topY, midY, .45), random(12, 22));
+      add(flip * random(65, 122), lerp(topY, midY, .85), random(14, 26));
+      add(flip * random(35, 95), lerp(midY, botY, .42), random(15, 28));
+      add(flip * random(-15, 45), botY + random(-14, 4), random(18, 30));
+      add(flip * random(-118, -68), lerp(midY, botY, .55), random(14, 24));
+      add(flip * random(-95, -35), midY + random(-16, 14), random(16, 28));
+      add(flip * random(10, 88), lerp(topY, midY, .52), random(13, 24));
+      add(flip * random(135, 175), topY + random(-10, 22), random(5, 7));
+    }
+    return assignPassTimes(nodes);
+  }
+
+  function createDesktopCycle(index, now) {
+    if (index === 0 && !firstDesktopSamples) firstDesktopSamples = bakePaths([passes[0]]);
+    const passSamples = index === 0 ? firstDesktopSamples : bakePaths([buildRandomDesktopPass()]);
+    const lastTime = passSamples.at(-1)?.time || 3.19;
+    return {
+      samples: passSamples,
+      lastTime,
+      endPhase: lastTime + TAIL_LIFE,
+      restSec: random(9.8, 11.2),
+      startedAt: now,
+    };
   }
 
   function paintDrift() {
-    const { phase, cx, cy, sx, sy } = drift;
+    const { phase, cx, cy, sx, sy, samples: pts } = drift;
     brush.save();
     brush.globalCompositeOperation = 'source-over';
     brush.clearRect(0, 0, mask.width, mask.height);
     brush.setTransform(sx * mask.width, 0, 0, sy * mask.height, cx * mask.width, cy * mask.height);
     brush.fillStyle = '#fff';
     brush.beginPath();
-    for (const point of samples) {
+    for (const point of pts) {
       const age = phase - point.time;
       if (age < 0) break;
-      if (age > 1.16) continue;
-      const swell = Math.min(1, age * 10) * Math.max(0, 1 - (age / 1.16) ** 2);
+      if (age > TAIL_LIFE) continue;
+      const swell = Math.min(1, age * 10) * Math.max(0, 1 - (age / TAIL_LIFE) ** 2);
       const ripple = point.x * .046 + point.y * .083;
       const y = point.y + age * (7 * Math.sin(ripple + phase * 3) + 4 * Math.cos(point.x * .09 - phase * 4));
       const width = 1 + .26 * Math.sin(ripple - age * 5) + .17 * Math.cos(point.x * .11 + phase * 3);
@@ -283,19 +381,58 @@
   }
 
   function updateDrift(now, faceX, faceY, scale, aspect) {
-    if (reduceMotion || state.progress > .02 || (state.hovering && !mouseLight)) {
+    if (reduceMotion || state.progress > .02 || (state.hovering && !mouseLight) || (intro && !intro.hidden)) {
       idleSince = now;
       if (drift) clearTrail();
       drift = null;
+      desktopCycle = null;
       return;
     }
-    const elapsed = now - idleSince - (phone.matches ? 3500 : 2500);
-    if (elapsed < 0 || !brush) return;
-    const phase = (elapsed / 1000) % 9.6;
+    if (!brush) return;
     const sx = scale / (480 * aspect), sy = scale / 480;
     const cx = (1 + faceX) / 2, cy = (1 - faceY) / 2 - 156 * sy;
-    drift = { phase, cx, cy, sx, sy };
-    const tip = samples.find(point => point.time >= phase);
+
+    if (desktopIdle()) {
+      if (!desktopCycle) {
+        if (now - idleSince < 5000) return;
+        desktopCycle = createDesktopCycle(desktopPassCount++, now);
+      }
+      let elapsedSec = (now - desktopCycle.startedAt) / 1000;
+      const moveAndTailSec = desktopCycle.endPhase / DESKTOP_SPEED;
+      if (elapsedSec >= moveAndTailSec + desktopCycle.restSec) {
+        desktopCycle = createDesktopCycle(desktopPassCount++, now);
+        elapsedSec = 0;
+      }
+      const phase = elapsedSec * DESKTOP_SPEED;
+      if (phase <= desktopCycle.endPhase) {
+        const power = smoothstep(0, .24, phase) * (1 - smoothstep(desktopCycle.lastTime + .35, desktopCycle.endPhase, phase));
+        drift = { active: true, phase, cx, cy, sx, sy, samples: desktopCycle.samples, power };
+        const tip = desktopCycle.samples.find(point => point.time >= phase);
+        if (tip && tip.time - phase < .05) {
+          lightX = cx + tip.x * sx;
+          lightY = cy + tip.y * sy;
+        }
+      } else {
+        if (drift?.active) clearTrail();
+        drift = { active: false, phase, cx, cy, sx, sy, samples: desktopCycle.samples, power: 0 };
+      }
+      return;
+    }
+
+    if (desktopCycle) {
+      desktopCycle = null;
+      if (drift) clearTrail();
+      drift = null;
+      idleSince = now;
+      return;
+    }
+    const elapsed = now - idleSince - 3500;
+    if (elapsed < 0) return;
+    if (!mobileSamples) mobileSamples = bakePaths(passes);
+    const pts = mobileSamples;
+    const phase = (elapsed / 1000) % 9.6;
+    drift = { active: true, phase, cx, cy, sx, sy, samples: pts, power: 1 };
+    const tip = pts.find(point => point.time >= phase);
     if (tip && tip.time - phase < .05) {
       lightX = cx + tip.x * sx;
       lightY = cy + tip.y * sy;
@@ -317,7 +454,7 @@
     spring.x += spring.vx * dt;
     spring.y += spring.vy * dt;
 
-    if ((mouseLight || drift) && brush) return;
+    if ((mouseLight || drift?.active) && brush) return;
     bounds[0] = bounds[1] = Infinity;
     bounds[2] = bounds[3] = -Infinity;
     for (let i = 0; i < lobes.length; ++i) {
@@ -344,7 +481,7 @@
 
   function bindTrail(u) {
     gl.uniform1i(u.u_mask, 2);
-    const useMask = !!((mouseLight || drift) && brush);
+    const useMask = !!((mouseLight || drift?.active) && brush);
     gl.uniform1i(u.u_mouse, useMask);
     gl.uniform1f(u.u_light, state.hover);
     if (state.hover < .001 || useMask) return;
@@ -358,6 +495,11 @@
 
   function lerp(a, b, t) {
     return a + (b - a) * t;
+  }
+
+  function smoothstep(edge0, edge1, x) {
+    const u = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+    return u * u * (3 - 2 * u);
   }
 
   // Загрузка изображений для WebGL и сэмплирования частиц
@@ -457,8 +599,9 @@
       gl.disable(gl.BLEND);
       gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
       gl.viewport(0, 0, size, size);
-      pass(texture, scratch, drift ? .68 : 1, 0);
-      pass(scratch, texture, 0, drift ? .42 : 1);
+      const tight = !!drift?.active;
+      pass(texture, scratch, tight ? .68 : 1, 0);
+      pass(scratch, texture, 0, tight ? .42 : 1);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, state.width, state.height);
       gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -1446,8 +1589,10 @@
         const faceX = viewX * Math.min(.072, .04 / aspect);
         const faceY = centerY + floatY - viewY * .024;
         updateDrift(now, faceX, faceY, lightScale, aspect);
-        const hover = (state.hovering || drift) && !reduceMotion ? 1 : 0;
-        state.hover = lerp(state.hover, hover, reduceMotion ? 1 : 1 - Math.exp(-dt * 7));
+        const pointerActive = state.hovering && (!desktopIdle() || now - idleSince < 1200);
+        const hover = reduceMotion ? 0 : drift ? drift.power : pointerActive ? 1 : 0;
+        const fade = drift && !drift.active ? 2.5 : pointerActive ? 7 : 3.2;
+        state.hover = lerp(state.hover, hover, reduceMotion ? 1 : 1 - Math.exp(-dt * fade));
         updateTrail(t, dt, aspect);
         if (paintTrail(dt) || maskCleared) {
           maskCleared = false;
@@ -1559,7 +1704,7 @@
       const touchEvents = 'ontouchstart' in window;
       function disturb(e) {
         if (touchEvents && e.pointerType === 'touch') return;
-        if (reduceMotion || e.target.closest('.hero-controls')) return;
+        if (reduceMotion || (intro && !intro.hidden) || e.target.closest('.hero-controls')) return;
 
         const rect = stage.getBoundingClientRect();
         const nx = clamp((e.clientX - rect.left) / rect.width, 0, 1);
@@ -1571,9 +1716,10 @@
           clearTrail();
           resetLight(nx, ny);
         }
+        desktopCycle = null;
         if (mouseLight && brush) stamp(nx, ny);
         idleSince = performance.now();
-        if (!drift && !state.hovering) {
+        if ((!drift && !state.hovering) || state.hover < .05) {
           resetLight(nx, ny);
           state.hover = 0;
         }
@@ -1589,6 +1735,7 @@
         contact = null;
         if (drift) clearTrail();
         drift = null;
+        desktopCycle = null;
         idleSince = performance.now();
         state.hovering = false;
         state.targetX = 0.54;
@@ -1632,6 +1779,9 @@
           state.lastTime = 0;
         } else {
           idleSince = performance.now();
+          desktopCycle = null;
+          desktopPassCount = 0;
+          lastRandomKind = -1;
           wake();
         }
       }, { signal });
@@ -1644,6 +1794,9 @@
           render(performance.now());
         } else {
           idleSince = performance.now();
+          desktopCycle = null;
+          desktopPassCount = 0;
+          lastRandomKind = -1;
           wake();
         }
       }, { signal });
